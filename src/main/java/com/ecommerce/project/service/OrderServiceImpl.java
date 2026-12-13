@@ -1,0 +1,109 @@
+package com.ecommerce.project.service;
+
+import com.ecommerce.project.exceptions.APIException;
+import com.ecommerce.project.exceptions.ResourceNotFoundException;
+import com.ecommerce.project.model.*;
+import com.ecommerce.project.payLoad.OrderDTO;
+import com.ecommerce.project.payLoad.OrderItemDTO;
+import com.ecommerce.project.repositories.*;
+import jakarta.transaction.Transactional;
+import jdk.dynalink.linker.LinkerServices;
+import org.modelmapper.ModelMapper;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+
+import javax.security.auth.RefreshFailedException;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+
+@Service
+public class OrderServiceImpl implements OrderService{
+
+    @Autowired
+    CartRepository cartRepository;
+
+    @Autowired
+    AddressRepository addressRepository;
+
+    @Autowired
+    PaymentRepository paymentRepository;
+
+    @Autowired
+    OrderRepository orderRepository;
+
+    @Autowired
+    OrderItemRepository orderItemRepository;
+
+    @Autowired
+    ProductRepository productRepository;
+
+    @Autowired
+    CartService cartService;
+
+    @Autowired
+    ModelMapper modelMapper;
+
+    @Override
+    @Transactional
+    public OrderDTO placeOrder(String emailId, Long addressId, String paymentMethod, String pgName, String pgPaymentId, String pgStatus, String pgResponseMessage) {
+
+        //Getting User Cart
+        Cart cart=cartRepository.findCartByEmail(emailId);
+        if (cart==null){
+            throw  new ResourceNotFoundException("Cart","emailId",emailId);
+        }
+        Address address=addressRepository.findById(addressId)
+                .orElseThrow(()->new ResourceNotFoundException("Addrss","addressId",addressId));
+
+        //create new order with payment info
+        Order order=new Order();
+        order.setEmail(emailId);
+        order.setOrderDate(LocalDate.now());
+        order.setTotalAmount(cart.getTotalPrice());
+        order.setOrderStatus("Order Accepted !");
+        order.setAddress(address);
+        Payment payment=new Payment(paymentMethod,pgPaymentId,pgStatus,pgResponseMessage,pgName);
+        payment= paymentRepository.save(payment);
+        order.setPayment(payment);
+
+        Order savedOrder=orderRepository.save(order);
+        //Get Items from cart into order items
+        List<CartItem> cartItems=cart.getCartItems();
+        if (cartItems.isEmpty()){
+            throw new APIException("Cart is Empty");
+        }
+
+        List<OrderItem> orderItems=new ArrayList<>();
+        for (CartItem cartItem:cartItems){
+            OrderItem orderItem=new OrderItem();
+            orderItem.setProduct(cartItem.getProduct());
+            orderItem.setQuantity(cartItem.getQuantity());
+            orderItem.setOrderedProductPrice(cartItem.getProductPrice());
+            orderItem.setDiscount(cartItem.getDiscount());
+            orderItem.setOrder(savedOrder);
+            orderItems.add(orderItem);
+        }
+
+      orderItems = orderItemRepository.saveAll(orderItems);
+
+        // Update the product stock
+        cart.getCartItems().forEach(item -> {
+            int quantity=item.getQuantity();
+            Product product=item.getProduct();
+            product.setQuantity(product.getQuantity()-quantity);
+            productRepository.save(product);
+
+            // clear the cart
+           cartService.deleteProductFromCart(cart.getCartId(),item.getProduct().getProductId());
+        });
+
+        // send back the order summary
+        OrderDTO  orderDTO=modelMapper.map(savedOrder,OrderDTO.class);
+        orderItems.forEach(item->orderDTO.getOrderItems()
+                .add(modelMapper.map(item, OrderItemDTO.class)));
+        orderDTO.setAdressId(addressId);
+
+        return orderDTO;
+    }
+}
