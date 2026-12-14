@@ -100,6 +100,10 @@ Build and run the JAR:
 
 The application uses port 8080 by default.
 
+## Database
+
+Database setup, environment variables, persistence configuration and schema notes are documented in [docs/database.md](docs/database.md). Copy the variable names from [.env.example](.env.example) into your local environment and provide your own values. Do not commit real credentials.
+
 ## API overview
 
 | Feature | Method | Endpoint |
